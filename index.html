@@ -1,0 +1,673 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>mdリーダー</title>
+<meta name="description" content=".mdファイルを書式表示で読むためのPWA">
+<meta name="theme-color" content="#0f172a">
+<link rel="manifest" href="./manifest.json">
+<link rel="icon" href="./icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="./apple-touch-icon.png">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="mdリーダー">
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { height: 100%; }
+  body {
+    font-family: "Hiragino Kaku Gothic ProN", "Hiragino Sans", "Noto Sans JP",
+      "Yu Gothic UI", "Yu Gothic", Meiryo, sans-serif;
+    -webkit-text-size-adjust: 100%;
+  }
+  [hidden] { display: none !important; }
+
+  /* ===== ファイル選択画面（PWAジェネレーターと同じ形） ===== */
+  #picker-screen {
+    min-height: 100dvh;
+    background: #0f172a;
+    color: #e2e8f0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    padding: calc(20px + env(safe-area-inset-top)) 16px calc(20px + env(safe-area-inset-bottom));
+  }
+  .picker-card {
+    width: 100%;
+    max-width: 560px;
+    background: #1e293b;
+    border: 1px solid #334155;
+    border-radius: 16px;
+    padding: 20px;
+    box-shadow: 0 20px 40px rgba(0,0,0,.35);
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+  .picker-card h1 {
+    font-size: 15px;
+    letter-spacing: .04em;
+    color: #fbbf24;
+    border-bottom: 1px solid #334155;
+    padding-bottom: 10px;
+  }
+  #drop-zone {
+    border: 2px dashed #475569;
+    background: rgba(15,23,42,.55);
+    border-radius: 12px;
+    padding: 34px 16px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    text-align: center;
+    transition: border-color .15s, background .15s;
+    -webkit-tap-highlight-color: transparent;
+  }
+  #drop-zone:hover, #drop-zone.drag-over {
+    border-color: #6366f1;
+    background: #1e293b;
+  }
+  #drop-zone svg { width: 44px; height: 44px; color: #94a3b8; margin-bottom: 10px; }
+  #drop-zone .main-label { font-size: 14px; font-weight: 600; color: #e2e8f0; }
+  #drop-zone .sub-label { font-size: 12px; color: #94a3b8; margin-top: 5px; }
+  #picked-name {
+    font-size: 12px;
+    color: #34d399;
+    font-family: ui-monospace, Consolas, monospace;
+    margin-top: 12px;
+    background: rgba(6,78,59,.5);
+    border: 1px solid #065f46;
+    padding: 5px 12px;
+    border-radius: 8px;
+    word-break: break-all;
+  }
+  #md-file-input { display: none; }
+  #picker-error { font-size: 12px; color: #fb7185; font-weight: 600; }
+  .picker-note { font-size: 12px; color: #94a3b8; line-height: 1.7; }
+
+  /* ===== 読書画面（全画面・幅いっぱい） ===== */
+  #reader-screen {
+    height: 100dvh;
+    display: flex;
+    flex-direction: column;
+    background: #ffffff;
+    color: #1f2937;
+  }
+  #reader-bar {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: calc(8px + env(safe-area-inset-top)) 12px 8px;
+    background: #f3f4f6;
+    border-bottom: 1px solid #e5e7eb;
+  }
+  #back-btn {
+    flex: 0 0 auto;
+    font: inherit;
+    font-size: 13px;
+    font-weight: 600;
+    color: #1f2937;
+    background: #ffffff;
+    border: 1px solid #d1d5db;
+    border-radius: 999px;
+    padding: 6px 14px;
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+  }
+  #back-btn:active { background: #e5e7eb; }
+  #reader-filename {
+    font-size: 13px;
+    color: #6b7280;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  #reader-scroll {
+    flex: 1 1 auto;
+    overflow-y: auto;
+    overflow-x: hidden;
+    /* 縦スクロールはブラウザに任せ、ピンチはアプリが受け取る */
+    touch-action: pan-y;
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
+  }
+  #reader-content {
+    width: 100%;
+    padding: 20px clamp(16px, 4vw, 40px) calc(48px + env(safe-area-inset-bottom));
+    font-size: var(--reader-font-size, 17px);
+    line-height: 1.8;
+    overflow-wrap: break-word;
+  }
+
+  /* ===== md 書式 ===== */
+  #reader-content h1, #reader-content h2, #reader-content h3,
+  #reader-content h4, #reader-content h5, #reader-content h6 {
+    line-height: 1.45;
+    margin: 1.4em 0 .6em;
+    font-weight: 700;
+  }
+  #reader-content > :first-child { margin-top: 0; }
+  #reader-content h1 { font-size: 1.7em; border-bottom: 2px solid #e5e7eb; padding-bottom: .3em; }
+  #reader-content h2 { font-size: 1.4em; border-bottom: 1px solid #e5e7eb; padding-bottom: .25em; }
+  #reader-content h3 { font-size: 1.2em; }
+  #reader-content h4 { font-size: 1.05em; }
+  #reader-content h5, #reader-content h6 { font-size: 1em; color: #6b7280; }
+  #reader-content p { margin: .8em 0; }
+  #reader-content ul, #reader-content ol { margin: .8em 0 .8em 1.5em; }
+  #reader-content li { margin: .3em 0; }
+  #reader-content li > ul, #reader-content li > ol { margin-top: .3em; margin-bottom: .3em; }
+  #reader-content li.task { list-style: none; margin-left: -1.5em; }
+  #reader-content li.task input { width: 1em; height: 1em; margin-right: .45em; vertical-align: -.08em; }
+  #reader-content blockquote {
+    margin: 1em 0;
+    padding: .2em 1em;
+    border-left: 4px solid #d1d5db;
+    color: #4b5563;
+  }
+  #reader-content code {
+    font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+    font-size: .88em;
+    background: #f3f4f6;
+    border-radius: 5px;
+    padding: .12em .38em;
+    overflow-wrap: anywhere;
+  }
+  #reader-content pre {
+    margin: 1em 0;
+    padding: 14px 16px;
+    background: #0f172a;
+    color: #e2e8f0;
+    border-radius: 10px;
+    overflow-x: auto;
+    line-height: 1.6;
+  }
+  #reader-content pre code {
+    background: none;
+    padding: 0;
+    font-size: .85em;
+    overflow-wrap: normal;
+    white-space: pre;
+  }
+  #reader-content hr { border: none; border-top: 1px solid #e5e7eb; margin: 1.8em 0; }
+  #reader-content a { color: #2563eb; text-decoration: underline; text-underline-offset: 2px; overflow-wrap: anywhere; }
+  #reader-content img { max-width: 100%; height: auto; border-radius: 8px; }
+  #reader-content .table-wrap { overflow-x: auto; margin: 1em 0; }
+  #reader-content table { border-collapse: collapse; min-width: 100%; font-size: .94em; line-height: 1.55; }
+  #reader-content th, #reader-content td {
+    border: 1px solid #d1d5db;
+    padding: .45em .7em;
+    text-align: left;
+    vertical-align: top;
+  }
+  #reader-content th { background: #f3f4f6; font-weight: 700; }
+
+  @media (prefers-color-scheme: dark) {
+    #reader-screen { background: #111827; color: #e5e7eb; }
+    #reader-bar { background: #1f2937; border-bottom-color: #374151; }
+    #back-btn { background: #111827; color: #e5e7eb; border-color: #4b5563; }
+    #back-btn:active { background: #374151; }
+    #reader-filename { color: #9ca3af; }
+    #reader-content h1, #reader-content h2 { border-bottom-color: #374151; }
+    #reader-content h5, #reader-content h6 { color: #9ca3af; }
+    #reader-content blockquote { border-left-color: #4b5563; color: #d1d5db; }
+    #reader-content code { background: #1f2937; }
+    #reader-content pre { background: #030712; }
+    #reader-content hr { border-top-color: #374151; }
+    #reader-content a { color: #60a5fa; }
+    #reader-content th, #reader-content td { border-color: #4b5563; }
+    #reader-content th { background: #1f2937; }
+  }
+</style>
+</head>
+<body>
+
+<!-- ファイル選択画面 -->
+<section id="picker-screen">
+  <div class="picker-card">
+    <h1>mdリーダー</h1>
+    <label id="drop-zone" for="md-file-input">
+      <svg fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+          d="M9 13h6m-3-3v6m5 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"></path>
+      </svg>
+      <span class="main-label">クリックして .md ファイルを選択</span>
+      <span class="sub-label">またはファイルをここにドラッグ＆ドロップ</span>
+      <span id="picked-name" hidden></span>
+    </label>
+    <!-- Androidで.mdが選択肢に出るよう text/plain も受け口に含める。開くのは.mdだけ（下の検証で弾く） -->
+    <input type="file" id="md-file-input" accept=".md,text/markdown,text/plain">
+    <p id="picker-error" hidden></p>
+    <p class="picker-note">読書画面では、指のピンチで文字を拡大・縮小できます。画面の幅に収まったまま大きさが変わります。</p>
+  </div>
+</section>
+
+<!-- 読書画面 -->
+<section id="reader-screen" hidden>
+  <div id="reader-bar">
+    <button id="back-btn" type="button">← ファイル選択</button>
+    <span id="reader-filename"></span>
+  </div>
+  <main id="reader-scroll">
+    <article id="reader-content"></article>
+  </main>
+</section>
+
+<script>
+"use strict";
+
+/* ============================================================
+   Markdown → HTML（外部ライブラリなし。オフラインでも動く）
+   対応：見出し / 段落 / 強調 / 打ち消し / インラインコード /
+         コードブロック / リスト（入れ子・チェックボックス）/
+         表 / 引用 / 水平線 / リンク / 画像
+   ============================================================ */
+
+function escapeHtml(s) {
+  return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+          .replace(/"/g, "&quot;");
+}
+
+function inlineMd(text) {
+  const stash = [];
+  const keep = (html) => {
+    stash.push(html);
+    return "\u0000" + (stash.length - 1) + "\u0000";
+  };
+  let s = escapeHtml(text);
+
+  // インラインコード（中身はそのまま）
+  s = s.replace(/`([^`]+)`/g, (m, code) => keep("<code>" + code + "</code>"));
+
+  // 画像 ![alt](url)
+  s = s.replace(/!\[([^\]]*)\]\(([^)\s]+)(?:\s+&quot;[^&]*&quot;)?\)/g, (m, alt, url) => {
+    if (!/^(https?:|data:image\/|\.|\/)/i.test(url)) return m;
+    return keep('<img src="' + url + '" alt="' + alt + '" loading="lazy">');
+  });
+
+  // リンク [text](url)
+  s = s.replace(/\[([^\]]+)\]\(([^)\s]+)(?:\s+&quot;[^&]*&quot;)?\)/g, (m, label, url) => {
+    if (!/^(https?:|mailto:|#|\.|\/)/i.test(url)) return m;
+    return keep('<a href="' + url + '" target="_blank" rel="noopener noreferrer">' +
+                inlineEmphasis(label) + "</a>");
+  });
+
+  // <https://...> 形式と裸のURL
+  s = s.replace(/&lt;(https?:\/\/[^&\s]+)&gt;/g, (m, url) =>
+    keep('<a href="' + url + '" target="_blank" rel="noopener noreferrer">' + url + "</a>"));
+  s = s.replace(/(^|[\s(])(https?:\/\/[^\s<)]+)/g, (m, pre, url) =>
+    pre + keep('<a href="' + url + '" target="_blank" rel="noopener noreferrer">' + url + "</a>"));
+
+  s = inlineEmphasis(s);
+  s = s.replace(/&lt;br\s*\/?&gt;/gi, "<br>");
+
+  // 退避した部品を戻す（入れ子があるので繰り返す）
+  let prev;
+  do {
+    prev = s;
+    s = s.replace(/\u0000(\d+)\u0000/g, (m, n) => stash[Number(n)]);
+  } while (s !== prev);
+  return s;
+}
+
+function inlineEmphasis(s) {
+  s = s.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+  s = s.replace(/__([^_]+)__/g, "<strong>$1</strong>");
+  s = s.replace(/~~([^~]+)~~/g, "<del>$1</del>");
+  s = s.replace(/(^|[^*])\*([^*\n]+)\*/g, "$1<em>$2</em>");
+  return s;
+}
+
+const LIST_RE = /^(\s*)([-*+]|\d+[.)])\s+(.*)$/;
+
+function indentOf(line) {
+  const m = line.match(/^[ \t]*/)[0];
+  return m.replace(/\t/g, "    ").length;
+}
+
+// lines[i] から同じ深さのリストを読み、[html, 次の行番号] を返す
+function parseList(lines, i, baseIndent) {
+  const ordered = /^\s*\d+[.)]\s/.test(lines[i]);
+  const items = [];
+  while (i < lines.length) {
+    const m = lines[i].match(LIST_RE);
+    if (!m) break;
+    const indent = m[1].replace(/\t/g, "    ").length;
+    if (indent < baseIndent) break;
+    if (indent > baseIndent) {
+      if (!items.length) break;
+      const [nested, next] = parseList(lines, i, indent);
+      items[items.length - 1].children += nested;
+      i = next;
+      continue;
+    }
+    if (/^\d/.test(m[2]) !== ordered) break;
+    items.push({ text: m[3], children: "" });
+    i++;
+    // 項目の続きの行（インデントされた通常行）
+    while (i < lines.length && lines[i].trim() !== "" &&
+           indentOf(lines[i]) > baseIndent && !LIST_RE.test(lines[i])) {
+      items[items.length - 1].text += " " + lines[i].trim();
+      i++;
+    }
+  }
+  const tag = ordered ? "ol" : "ul";
+  let html = "<" + tag + ">";
+  for (const item of items) {
+    const task = item.text.match(/^\[([ xX])\]\s+(.*)$/);
+    if (task) {
+      const checked = task[1].toLowerCase() === "x" ? " checked" : "";
+      html += '<li class="task"><input type="checkbox" disabled' + checked + ">" +
+              inlineMd(task[2]) + item.children + "</li>";
+    } else {
+      html += "<li>" + inlineMd(item.text) + item.children + "</li>";
+    }
+  }
+  return [html + "</" + tag + ">", i];
+}
+
+function splitTableRow(line) {
+  let s = line.trim();
+  if (s.startsWith("|")) s = s.slice(1);
+  if (s.endsWith("|")) s = s.slice(0, -1);
+  return s.split("|").map((c) => c.trim());
+}
+
+function isBlockStart(lines, i) {
+  const line = lines[i];
+  if (/^\s*(```|~~~)/.test(line)) return true;
+  if (/^#{1,6}\s/.test(line)) return true;
+  if (/^\s*(-{3,}|\*{3,}|_{3,})\s*$/.test(line)) return true;
+  if (/^\s*>/.test(line)) return true;
+  if (LIST_RE.test(line)) return true;
+  if (line.includes("|") && i + 1 < lines.length &&
+      /^\s*\|?[\s:|-]+\|?\s*$/.test(lines[i + 1]) && lines[i + 1].includes("-")) return true;
+  return false;
+}
+
+// 段落内の改行をつなぐ。日本語同士は空白を入れない
+function joinLines(parts) {
+  let out = "";
+  for (const part of parts) {
+    if (!out) { out = part; continue; }
+    const prev = out[out.length - 1], next = part[0];
+    const jp = (c) => /[^\x00-\x7F]/.test(c);
+    out += (jp(prev) && jp(next)) ? part : " " + part;
+  }
+  return out;
+}
+
+function parseMarkdown(src) {
+  let text = src.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n");
+  // 先頭のYAMLフロントマターは表示しない
+  text = text.replace(/^---\n[\s\S]*?\n---\n/, "");
+  const lines = text.split("\n");
+  const out = [];
+  let i = 0;
+
+  while (i < lines.length) {
+    const line = lines[i];
+    if (line.trim() === "") { i++; continue; }
+
+    // コードブロック
+    const fence = line.match(/^\s*(```|~~~)/);
+    if (fence) {
+      const mark = fence[1];
+      const buf = [];
+      i++;
+      while (i < lines.length && !lines[i].trim().startsWith(mark)) buf.push(lines[i++]);
+      i++; // 閉じフェンス
+      out.push("<pre><code>" + escapeHtml(buf.join("\n")) + "</code></pre>");
+      continue;
+    }
+
+    // 見出し（# 形式）
+    const heading = line.match(/^(#{1,6})\s+(.*?)\s*#*\s*$/);
+    if (heading) {
+      const level = heading[1].length;
+      out.push("<h" + level + ">" + inlineMd(heading[2]) + "</h" + level + ">");
+      i++;
+      continue;
+    }
+
+    // 見出し（下線形式）
+    if (i + 1 < lines.length && /^=+\s*$/.test(lines[i + 1])) {
+      out.push("<h1>" + inlineMd(line.trim()) + "</h1>");
+      i += 2;
+      continue;
+    }
+    if (i + 1 < lines.length && /^-+\s*$/.test(lines[i + 1]) && !LIST_RE.test(line)) {
+      out.push("<h2>" + inlineMd(line.trim()) + "</h2>");
+      i += 2;
+      continue;
+    }
+
+    // 水平線
+    if (/^\s*(-{3,}|\*{3,}|_{3,})\s*$/.test(line)) {
+      out.push("<hr>");
+      i++;
+      continue;
+    }
+
+    // 表
+    if (line.includes("|") && i + 1 < lines.length &&
+        /^\s*\|?[\s:|-]+\|?\s*$/.test(lines[i + 1]) && lines[i + 1].includes("-")) {
+      const head = splitTableRow(line);
+      const aligns = splitTableRow(lines[i + 1]).map((c) =>
+        c.startsWith(":") && c.endsWith(":") ? "center" : c.endsWith(":") ? "right" : "");
+      i += 2;
+      const rows = [];
+      while (i < lines.length && lines[i].trim() !== "" && lines[i].includes("|")) {
+        rows.push(splitTableRow(lines[i++]));
+      }
+      let html = '<div class="table-wrap"><table><thead><tr>';
+      head.forEach((c, k) => {
+        html += "<th" + (aligns[k] ? ' style="text-align:' + aligns[k] + '"' : "") + ">" +
+                inlineMd(c) + "</th>";
+      });
+      html += "</tr></thead><tbody>";
+      for (const row of rows) {
+        html += "<tr>";
+        head.forEach((_, k) => {
+          html += "<td" + (aligns[k] ? ' style="text-align:' + aligns[k] + '"' : "") + ">" +
+                  inlineMd(row[k] || "") + "</td>";
+        });
+        html += "</tr>";
+      }
+      out.push(html + "</tbody></table></div>");
+      continue;
+    }
+
+    // 引用
+    if (/^\s*>/.test(line)) {
+      const buf = [];
+      while (i < lines.length && /^\s*>/.test(lines[i])) {
+        buf.push(lines[i].replace(/^\s*>\s?/, ""));
+        i++;
+      }
+      out.push("<blockquote>" + parseMarkdown(buf.join("\n")) + "</blockquote>");
+      continue;
+    }
+
+    // リスト
+    if (LIST_RE.test(line)) {
+      const [html, next] = parseList(lines, i, indentOf(line));
+      out.push(html);
+      i = next;
+      continue;
+    }
+
+    // 段落
+    const buf = [line.trim()];
+    i++;
+    while (i < lines.length && lines[i].trim() !== "" && !isBlockStart(lines, i) &&
+           !(i + 1 < lines.length && /^(=+|-+)\s*$/.test(lines[i + 1]))) {
+      buf.push(lines[i].trim());
+      i++;
+    }
+    out.push("<p>" + inlineMd(joinLines(buf)) + "</p>");
+  }
+  return out.join("\n");
+}
+
+/* ============================================================
+   画面とファイル選択
+   ============================================================ */
+
+const pickerScreen = document.getElementById("picker-screen");
+const readerScreen = document.getElementById("reader-screen");
+const dropZone = document.getElementById("drop-zone");
+const fileInput = document.getElementById("md-file-input");
+const pickedName = document.getElementById("picked-name");
+const pickerError = document.getElementById("picker-error");
+const readerScroll = document.getElementById("reader-scroll");
+const readerContent = document.getElementById("reader-content");
+const readerFilename = document.getElementById("reader-filename");
+
+function showPicker(errorMessage) {
+  readerScreen.hidden = true;
+  pickerScreen.hidden = false;
+  if (errorMessage) {
+    pickerError.textContent = "※ " + errorMessage;
+    pickerError.hidden = false;
+  } else {
+    pickerError.hidden = true;
+  }
+}
+
+async function openFile(file) {
+  if (!file) return;
+  if (!/\.md$/i.test(file.name)) {
+    showPicker(".md ファイルを選択してください（" + file.name + " は開けません）");
+    return;
+  }
+  let text;
+  const buf = await file.arrayBuffer();
+  try {
+    text = new TextDecoder("utf-8", { fatal: true }).decode(buf);
+  } catch (e) {
+    text = new TextDecoder("shift_jis").decode(buf);
+  }
+  pickedName.textContent = file.name;
+  pickedName.hidden = false;
+  readerFilename.textContent = file.name;
+  readerContent.innerHTML = parseMarkdown(text);
+  document.title = file.name + " | mdリーダー";
+  pickerScreen.hidden = true;
+  readerScreen.hidden = false;
+  readerScroll.scrollTop = 0;
+}
+
+fileInput.addEventListener("change", () => {
+  const file = fileInput.files && fileInput.files[0];
+  fileInput.value = ""; // 同じファイルを選び直しても change が起きるように
+  openFile(file);
+});
+
+["dragover", "dragenter"].forEach((name) =>
+  dropZone.addEventListener(name, (e) => {
+    e.preventDefault();
+    dropZone.classList.add("drag-over");
+  }));
+["dragleave", "drop"].forEach((name) =>
+  dropZone.addEventListener(name, (e) => {
+    e.preventDefault();
+    dropZone.classList.remove("drag-over");
+  }));
+dropZone.addEventListener("drop", (e) => {
+  const file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+  openFile(file);
+});
+
+document.getElementById("back-btn").addEventListener("click", () => {
+  document.title = "mdリーダー";
+  showPicker();
+});
+
+/* ============================================================
+   ピンチで文字サイズを拡大・縮小（幅に収まったまま変わる）
+   ============================================================ */
+
+const FONT_MIN = 12, FONT_MAX = 36, FONT_DEFAULT = 17;
+let fontSize = FONT_DEFAULT;
+try {
+  const saved = parseFloat(localStorage.getItem("mdReaderFontSize"));
+  if (saved >= FONT_MIN && saved <= FONT_MAX) fontSize = saved;
+} catch (e) { /* 保存できない環境では既定値のまま */ }
+
+function applyFontSize() {
+  readerContent.style.setProperty("--reader-font-size", fontSize + "px");
+}
+function saveFontSize() {
+  try { localStorage.setItem("mdReaderFontSize", String(fontSize)); } catch (e) {}
+}
+applyFontSize();
+
+const pointers = new Map();
+let pinchStartDist = 0;
+let pinchStartFont = fontSize;
+
+function pointerDistance() {
+  const pts = [...pointers.values()];
+  return Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+}
+
+readerScroll.addEventListener("pointerdown", (e) => {
+  if (e.pointerType !== "touch" && e.pointerType !== "pen") return;
+  pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (pointers.size === 2) {
+    pinchStartDist = pointerDistance();
+    pinchStartFont = fontSize;
+  }
+});
+readerScroll.addEventListener("pointermove", (e) => {
+  if (!pointers.has(e.pointerId)) return;
+  pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (pointers.size === 2 && pinchStartDist > 0) {
+    const ratio = pointerDistance() / pinchStartDist;
+    fontSize = Math.min(FONT_MAX, Math.max(FONT_MIN, pinchStartFont * ratio));
+    applyFontSize();
+  }
+});
+function endPointer(e) {
+  if (pointers.delete(e.pointerId) && pointers.size < 2) saveFontSize();
+}
+readerScroll.addEventListener("pointerup", endPointer);
+readerScroll.addEventListener("pointercancel", endPointer);
+
+// デスクトップでは Ctrl＋ホイールでも同じ拡大・縮小
+readerScroll.addEventListener("wheel", (e) => {
+  if (!e.ctrlKey) return;
+  e.preventDefault();
+  fontSize = Math.min(FONT_MAX, Math.max(FONT_MIN, fontSize * (e.deltaY < 0 ? 1.1 : 1 / 1.1)));
+  applyFontSize();
+  saveFontSize();
+}, { passive: false });
+
+/* ============================================================
+   PWA：ファイル関連付けの受け取りと Service Worker
+   ============================================================ */
+
+// 「プログラムから開く」で渡された .md を受け取る（ChromeOS・PCのChrome）
+if ("launchQueue" in window && "setConsumer" in window.launchQueue) {
+  window.launchQueue.setConsumer(async (params) => {
+    if (params.files && params.files.length) {
+      openFile(await params.files[0].getFile());
+    }
+  });
+}
+// PWAジェネレーター経由で変換した場合の受け口
+window.onPwaFileOpen = openFile;
+
+if ("serviceWorker" in navigator && /^https?:$/.test(location.protocol)) {
+  window.addEventListener("load", () => {
+    navigator.serviceWorker.register("./sw.js").catch(() => {});
+  });
+}
+</script>
+</body>
+</html>
