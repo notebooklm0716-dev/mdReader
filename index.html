@@ -222,6 +222,45 @@
     #reader-content th, #reader-content td { border-color: #4b5563; }
     #reader-content th { background: #1f2937; }
   }
+
+  /* ===== 印刷（Ctrl+P で全文が対象になる） ===== */
+  @media print {
+    @page { margin: 15mm; }
+    /* 選択画面と上のバーは印刷しない */
+    #picker-screen, #reader-bar { display: none !important; }
+    /* 画面の高さの枠とスクロールを外し、全文を紙に流す */
+    #reader-screen { display: block; height: auto; background: #ffffff; color: #000000; }
+    #reader-scroll { overflow: visible; }
+    #reader-content {
+      padding: 0;
+      font-size: 11pt;
+      line-height: 1.7;
+    }
+    #reader-content h1, #reader-content h2 { border-bottom-color: #d1d5db; }
+    #reader-content h5, #reader-content h6 { color: #4b5563; }
+    #reader-content blockquote { border-left-color: #d1d5db; color: #374151; }
+    #reader-content code { background: #f3f4f6; }
+    /* 背景色が印刷されない設定でもコードが読めるよう、白地に黒文字にする */
+    #reader-content pre {
+      background: #f9fafb;
+      color: #111827;
+      border: 1px solid #e5e7eb;
+      overflow: visible;
+    }
+    #reader-content pre code { white-space: pre-wrap; overflow-wrap: anywhere; }
+    #reader-content hr { border-top-color: #d1d5db; }
+    #reader-content a { color: #1d4ed8; }
+    #reader-content .table-wrap { overflow: visible; }
+    #reader-content table { font-size: 9.5pt; }
+    #reader-content th, #reader-content td { border-color: #9ca3af; }
+    #reader-content th { background: #f3f4f6; }
+    /* ページの割れ方：見出しを末尾に孤立させず、表・コード・引用は途中で割らない */
+    #reader-content h1, #reader-content h2, #reader-content h3,
+    #reader-content h4, #reader-content h5, #reader-content h6 { break-after: avoid; }
+    #reader-content pre, #reader-content blockquote,
+    #reader-content tr, #reader-content img { break-inside: avoid; }
+    #reader-content p, #reader-content li { orphans: 3; widows: 3; }
+  }
 </style>
 </head>
 <body>
