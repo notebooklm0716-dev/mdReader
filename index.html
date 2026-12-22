@@ -280,18 +280,19 @@ function inlineMd(text) {
   };
   let s = escapeHtml(text);
 
-  // インラインコード（中身はそのまま）
+  // インラインコード（中身はそのまま。二重バッククォートも対応）
+  s = s.replace(/``\s?([\s\S]+?)\s?``/g, (m, code) => keep("<code>" + code + "</code>"));
   s = s.replace(/`([^`]+)`/g, (m, code) => keep("<code>" + code + "</code>"));
 
-  // 画像 ![alt](url)
-  s = s.replace(/!\[([^\]]*)\]\(([^)\s]+)(?:\s+&quot;[^&]*&quot;)?\)/g, (m, alt, url) => {
-    if (!/^(https?:|data:image\/|\.|\/)/i.test(url)) return m;
+  // 画像 ![alt](url)（URL内の括弧1組まで許す）
+  s = s.replace(/!\[([^\]]*)\]\(((?:[^()\s]|\([^()\s]*\))+)(?:\s+&quot;[^&]*&quot;)?\)/g, (m, alt, url) => {
+    if (!/^(https?:|data:image\/|\.|\/)/i.test(url)) return alt;
     return keep('<img src="' + url + '" alt="' + alt + '" loading="lazy">');
   });
 
-  // リンク [text](url)
-  s = s.replace(/\[([^\]]+)\]\(([^)\s]+)(?:\s+&quot;[^&]*&quot;)?\)/g, (m, label, url) => {
-    if (!/^(https?:|mailto:|#|\.|\/)/i.test(url)) return m;
+  // リンク [text](url)（URL内の括弧1組まで許す。開けない方式のリンクは文字だけ残す）
+  s = s.replace(/\[([^\]]+)\]\(((?:[^()\s]|\([^()\s]*\))+)(?:\s+&quot;[^&]*&quot;)?\)/g, (m, label, url) => {
+    if (!/^(https?:|mailto:|#|\.|\/)/i.test(url)) return inlineEmphasis(label);
     return keep('<a href="' + url + '" target="_blank" rel="noopener noreferrer">' +
                 inlineEmphasis(label) + "</a>");
   });
@@ -315,8 +316,9 @@ function inlineMd(text) {
 }
 
 function inlineEmphasis(s) {
-  s = s.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
-  s = s.replace(/__([^_]+)__/g, "<strong>$1</strong>");
+  // 太字の中に単独の *（jp.ashuba.* や *斜体*）があっても切れないように
+  s = s.replace(/\*\*((?:[^*]|\*(?!\*))+)\*\*/g, "<strong>$1</strong>");
+  s = s.replace(/__((?:[^_]|_(?!_))+)__/g, "<strong>$1</strong>");
   s = s.replace(/~~([^~]+)~~/g, "<del>$1</del>");
   s = s.replace(/(^|[^*])\*([^*\n]+)\*/g, "$1<em>$2</em>");
   return s;
@@ -332,8 +334,38 @@ function indentOf(line) {
 // lines[i] から同じ深さのリストを読み、[html, 次の行番号] を返す
 function parseList(lines, i, baseIndent) {
   const ordered = /^\s*\d+[.)]\s/.test(lines[i]);
+  const startNum = ordered ? parseInt(lines[i].match(/^\s*(\d+)/)[1], 10) : 1;
   const items = [];
+  let allowBlock = false;
   while (i < lines.length) {
+    // 空行を挟んだ続き（ゆるいリスト）も同じリストとしてつなぐ。
+    // 空行の先が同じ深さ以上のリスト項目か、字下げされた続きの行なら読み進める
+    if (lines[i].trim() === "" && items.length) {
+      let j = i;
+      while (j < lines.length && lines[j].trim() === "") j++;
+      if (j < lines.length &&
+          ((LIST_RE.test(lines[j]) && indentOf(lines[j]) >= baseIndent) ||
+           indentOf(lines[j]) > baseIndent)) {
+        i = j;
+        allowBlock = true;
+      } else break;
+    }
+    // 項目の中の字下げブロック（コードブロックや続きの段落）
+    if (items.length && indentOf(lines[i]) > baseIndent && !LIST_RE.test(lines[i]) &&
+        (allowBlock || /^\s*(```|~~~)/.test(lines[i]))) {
+      allowBlock = false;
+      const buf = [];
+      while (i < lines.length &&
+             (lines[i].trim() === "" || indentOf(lines[i]) > baseIndent)) {
+        buf.push(lines[i]);
+        i++;
+      }
+      while (buf.length && buf[buf.length - 1].trim() === "") buf.pop();
+      const dedent = Math.min(...buf.filter((l) => l.trim() !== "").map(indentOf));
+      const inner = buf.map((l) => l.slice(Math.min(dedent, indentOf(l))));
+      items[items.length - 1].blocks += parseMarkdown(inner.join("\n"));
+      continue;
+    }
     const m = lines[i].match(LIST_RE);
     if (!m) break;
     const indent = m[1].replace(/\t/g, "    ").length;
@@ -346,25 +378,27 @@ function parseList(lines, i, baseIndent) {
       continue;
     }
     if (/^\d/.test(m[2]) !== ordered) break;
-    items.push({ text: m[3], children: "" });
+    items.push({ text: m[3], children: "", blocks: "" });
+    allowBlock = false;
     i++;
-    // 項目の続きの行（インデントされた通常行）
+    // 項目の続きの行（インデントされた通常行。コードブロックの開始で止める）
     while (i < lines.length && lines[i].trim() !== "" &&
-           indentOf(lines[i]) > baseIndent && !LIST_RE.test(lines[i])) {
+           indentOf(lines[i]) > baseIndent && !LIST_RE.test(lines[i]) &&
+           !/^\s*(```|~~~)/.test(lines[i])) {
       items[items.length - 1].text += " " + lines[i].trim();
       i++;
     }
   }
   const tag = ordered ? "ol" : "ul";
-  let html = "<" + tag + ">";
+  let html = "<" + tag + (ordered && startNum !== 1 ? ' start="' + startNum + '"' : "") + ">";
   for (const item of items) {
     const task = item.text.match(/^\[([ xX])\]\s+(.*)$/);
     if (task) {
       const checked = task[1].toLowerCase() === "x" ? " checked" : "";
       html += '<li class="task"><input type="checkbox" disabled' + checked + ">" +
-              inlineMd(task[2]) + item.children + "</li>";
+              inlineMd(task[2]) + item.children + item.blocks + "</li>";
     } else {
-      html += "<li>" + inlineMd(item.text) + item.children + "</li>";
+      html += "<li>" + inlineMd(item.text) + item.children + item.blocks + "</li>";
     }
   }
   return [html + "</" + tag + ">", i];
@@ -373,8 +407,19 @@ function parseList(lines, i, baseIndent) {
 function splitTableRow(line) {
   let s = line.trim();
   if (s.startsWith("|")) s = s.slice(1);
-  if (s.endsWith("|")) s = s.slice(0, -1);
-  return s.split("|").map((c) => c.trim());
+  if (s.endsWith("|") && !s.endsWith("\\|")) s = s.slice(0, -1);
+  // コードの中の | と \| は区切りとして数えない
+  const cells = [];
+  let cur = "", inCode = false;
+  for (let k = 0; k < s.length; k++) {
+    const c = s[k];
+    if (c === "\\" && s[k + 1] === "|") { cur += "|"; k++; continue; }
+    if (c === "`") inCode = !inCode;
+    if (c === "|" && !inCode) { cells.push(cur); cur = ""; continue; }
+    cur += c;
+  }
+  cells.push(cur);
+  return cells.map((c) => c.trim());
 }
 
 function isBlockStart(lines, i) {
@@ -403,8 +448,9 @@ function joinLines(parts) {
 
 function parseMarkdown(src) {
   let text = src.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n");
-  // 先頭のYAMLフロントマターは表示しない
-  text = text.replace(/^---\n[\s\S]*?\n---\n/, "");
+  // 先頭のYAMLフロントマター（キー: 値 の行だけ）は表示しない。
+  // 水平線で挟まれた本文を誤って消さないための条件
+  text = text.replace(/^---\n((?:[A-Za-z0-9_-]+:.*\n)+)---\n/, "");
   const lines = text.split("\n");
   const out = [];
   let i = 0;
