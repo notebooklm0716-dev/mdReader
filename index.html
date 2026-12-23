@@ -106,7 +106,7 @@
     background: #f3f4f6;
     border-bottom: 1px solid #e5e7eb;
   }
-  #back-btn {
+  #back-btn, #print-btn {
     flex: 0 0 auto;
     font: inherit;
     font-size: 13px;
@@ -119,8 +119,10 @@
     cursor: pointer;
     -webkit-tap-highlight-color: transparent;
   }
-  #back-btn:active { background: #e5e7eb; }
+  #back-btn:active, #print-btn:active { background: #e5e7eb; }
   #reader-filename {
+    flex: 1 1 auto;
+    min-width: 0;
     font-size: 13px;
     color: #6b7280;
     white-space: nowrap;
@@ -209,8 +211,8 @@
   @media (prefers-color-scheme: dark) {
     #reader-screen { background: #111827; color: #e5e7eb; }
     #reader-bar { background: #1f2937; border-bottom-color: #374151; }
-    #back-btn { background: #111827; color: #e5e7eb; border-color: #4b5563; }
-    #back-btn:active { background: #374151; }
+    #back-btn, #print-btn { background: #111827; color: #e5e7eb; border-color: #4b5563; }
+    #back-btn:active, #print-btn:active { background: #374151; }
     #reader-filename { color: #9ca3af; }
     #reader-content h1, #reader-content h2 { border-bottom-color: #374151; }
     #reader-content h5, #reader-content h6 { color: #9ca3af; }
@@ -281,7 +283,7 @@
     <!-- Androidで.mdが選択肢に出るよう text/plain も受け口に含める。開くのは.mdだけ（下の検証で弾く） -->
     <input type="file" id="md-file-input" accept=".md,text/markdown,text/plain">
     <p id="picker-error" hidden></p>
-    <p class="picker-note">読書画面では、指のピンチで文字を拡大・縮小できます。画面の幅に収まったまま大きさが変わります。</p>
+    <p class="picker-note">読書画面では、指のピンチで文字を拡大・縮小できます。画面の幅に収まったまま大きさが変わります。印刷ボタンで全文を印刷できます。</p>
   </div>
 </section>
 
@@ -290,6 +292,7 @@
   <div id="reader-bar">
     <button id="back-btn" type="button">← ファイル選択</button>
     <span id="reader-filename"></span>
+    <button id="print-btn" type="button">印刷</button>
   </div>
   <main id="reader-scroll">
     <article id="reader-content"></article>
@@ -671,6 +674,12 @@ dropZone.addEventListener("drop", (e) => {
 document.getElementById("back-btn").addEventListener("click", () => {
   document.title = "mdリーダー";
   showPicker();
+});
+
+// 印刷ボタン（Androidのインストール版PWAにはブラウザメニューが無いため。
+// window.print() でシステムの印刷画面が開き、印刷CSSで全文が対象になる）
+document.getElementById("print-btn").addEventListener("click", () => {
+  window.print();
 });
 
 /* ============================================================

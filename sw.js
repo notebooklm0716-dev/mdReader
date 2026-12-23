@@ -1,6 +1,6 @@
 // mdリーダー Service Worker
 // 一度開けば、次からはオフラインでも起動できる
-const CACHE_NAME = "md-reader-pwa-v3";
+const CACHE_NAME = "md-reader-pwa-v4";
 const PRECACHE = [
   "./",
   "./index.html",
